@@ -80,14 +80,12 @@ internal sealed class VariantEncoder(ImagingRuntime runtime) : IVariantEncoder
             // Cancelling the token kills the pipeline between tiles.
             resized.SetProgress(new Progress<int>(_ => { }), cancellationToken);
 
-            var bytes = type.Mime switch
+            if (!ImageSaveSettings.Writes(type))
             {
-                "image/jpeg" => resized.JpegsaveBuffer(q: 80, optimizeCoding: true, interlace: true, keep: Enums.ForeignKeep.None),
-                "image/png" => resized.PngsaveBuffer(compression: 6, keep: Enums.ForeignKeep.None),
-                "image/webp" => resized.WebpsaveBuffer(q: 80, effort: 4, keep: Enums.ForeignKeep.None),
-                "image/avif" => resized.HeifsaveBuffer(q: 55, compression: Enums.ForeignHeifCompression.Av1, effort: 2, keep: Enums.ForeignKeep.None),
-                _ => throw new VariantEncodingException($"'{type.Mime}' has no variants."),
-            };
+                throw new VariantEncodingException($"'{type.Mime}' has no variants.");
+            }
+
+            var bytes = ImageSaveSettings.Save(resized, type);
 
             cancellationToken.ThrowIfCancellationRequested();
             return bytes;

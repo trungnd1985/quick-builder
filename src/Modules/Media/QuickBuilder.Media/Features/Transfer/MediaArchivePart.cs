@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using QuickBuilder.Media.Domain;
 using QuickBuilder.Media.Infrastructure;
@@ -20,6 +21,9 @@ internal sealed partial class MediaArchivePart(MediaDbContext database, IFileSto
 {
     public const string PartName = "media";
 
+    /// <summary>The site's preset list (070 contracts/site-archive-media.md); absent when it never saved one.</summary>
+    public const string PresetsEntry = "image-presets";
+
     public string Name => PartName;
 
     public int Order => 20;
@@ -35,6 +39,16 @@ internal sealed partial class MediaArchivePart(MediaDbContext database, IFileSto
 
         var folders = await context.Archive.WriteLinesAsync(PartName, "folders", Folders(context, cancellationToken), cancellationToken).ConfigureAwait(false);
         context.Count(ArchiveKinds.Folder, folders);
+
+        // 070 (contracts/site-archive-media.md): the site's preset list, only when it saved one.
+        var presets = await database.ImagePresetLists.AsNoTracking().FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        if (presets is not null)
+        {
+            var entries = JsonSerializer.Deserialize<JsonElement>(ImagePresetList.FromJson(presets.Entries).ToJson());
+            await context.Archive.WriteLinesAsync(PartName, PresetsEntry, One(new MediaPresetsRow(entries)), cancellationToken).ConfigureAwait(false);
+        }
+
+        var derivations = await database.FileDerivations.AsNoTracking().ToDictionaryAsync(d => d.FileId, cancellationToken).ConfigureAwait(false);
 
         var total = await database.MediaFiles.CountAsync(cancellationToken).ConfigureAwait(false);
         var files = new List<MediaFile>(capacity: Math.Min(total, 10_000));
@@ -69,7 +83,7 @@ internal sealed partial class MediaArchivePart(MediaDbContext database, IFileSto
             context.Progress.Report(total == 0 ? 1 : (double)written / total);
         }
 
-        await context.Archive.WriteLinesAsync(PartName, "files", Rows(files, included), cancellationToken).ConfigureAwait(false);
+        await context.Archive.WriteLinesAsync(PartName, "files", Rows(files, included, derivations), cancellationToken).ConfigureAwait(false);
         context.Count(ArchiveKinds.MediaFile, files.Count);
         context.Count("media_bytes", bytes);
     }
@@ -83,11 +97,13 @@ internal sealed partial class MediaArchivePart(MediaDbContext database, IFileSto
         }
     }
 
-    private static async IAsyncEnumerable<MediaFileRow> Rows(IEnumerable<MediaFile> files, IReadOnlyDictionary<Guid, string> included)
+    private static async IAsyncEnumerable<MediaFileRow> Rows(
+        IEnumerable<MediaFile> files, IReadOnlyDictionary<Guid, string> included, IReadOnlyDictionary<Guid, FileDerivation> derivations)
     {
         foreach (var f in files)
         {
             var hash = included.GetValueOrDefault(f.Id);
+            var derivation = derivations.GetValueOrDefault(f.Id);
             yield return new MediaFileRow(
                 f.Id,
                 f.FolderId,
@@ -105,9 +121,16 @@ internal sealed partial class MediaArchivePart(MediaDbContext database, IFileSto
                 f.UploadedBy,
                 f.ReplacedAtUtc,
                 f.ReplacedBy,
-                hash is null ? MediaFileRow.Missing : MediaFileRow.Included);
+                hash is null ? MediaFileRow.Missing : MediaFileRow.Included,
+                derivation is null ? null : MediaDerivationRow.From(derivation));
         }
 
+        await Task.CompletedTask.ConfigureAwait(false);
+    }
+
+    private static async IAsyncEnumerable<T> One<T>(T row)
+    {
+        yield return row;
         await Task.CompletedTask.ConfigureAwait(false);
     }
 
@@ -140,8 +163,50 @@ internal sealed record MediaFileRow(
     Guid UploadedBy,
     DateTimeOffset? ReplacedAtUtc,
     Guid? ReplacedBy,
-    string Bytes)
+    string Bytes,
+    MediaDerivationRow? Derivation = null)
 {
     public const string Included = "included";
     public const string Missing = "missing";
 }
+
+/// <summary>The one line of <c>parts/media/image-presets.jsonl</c>: the list as stored (070 data-model.md §6).</summary>
+internal sealed record MediaPresetsRow(JsonElement Entries);
+
+/// <summary>What a cropped file was made from, as archived (070 contracts/site-archive-media.md).</summary>
+internal sealed record MediaDerivationRow(
+    Guid? SourceFileId,
+    int SourceContentVersion,
+    int SourceWidth,
+    int SourceHeight,
+    string? PresetKey,
+    Guid? PresetId,
+    string? PresetName,
+    MediaAreaRow Area,
+    MediaSizeRow? Target,
+    bool Enlarged,
+    string Format,
+    DateTimeOffset CreatedAtUtc)
+{
+    public static MediaDerivationRow From(FileDerivation d)
+    {
+        ArgumentNullException.ThrowIfNull(d);
+        return new(
+            d.SourceFileId,
+            d.SourceContentVersion,
+            d.SourceWidth,
+            d.SourceHeight,
+            d.PresetKey,
+            d.PresetId,
+            d.PresetName,
+            new MediaAreaRow(d.AreaX, d.AreaY, d.AreaWidth, d.AreaHeight),
+            d.TargetWidth is { } w && d.TargetHeight is { } h ? new MediaSizeRow(w, h) : null,
+            d.Enlarged,
+            d.Format,
+            d.CreatedAtUtc);
+    }
+}
+
+internal sealed record MediaAreaRow(int X, int Y, int Width, int Height);
+
+internal sealed record MediaSizeRow(int Width, int Height);

@@ -191,8 +191,8 @@ it must stop.
 | Key | Environment variable | Type | Default | Allowed values | Description |
 |---|---|---|---|---|---|
 | `Media:Variants:Widths` | `Media__Variants__Widths__0` | list of whole number | `320`, `640`, `960`, `1280`, `1920`, `2560` | 1 â 10 widths, ascending, each 64 â 4096 | <a id="media-variants-widths"></a>The widths published pages and the admin offer resized copies at. The smallest is the thumbnail width, made right after upload; the others are made the first time they are requested. Set `Media__Variants__Widths__0`, `__1`, â¦ to replace the list; addresses for removed widths stop working. |
-| `Media:Variants:MaxConcurrent` | `Media__Variants__MaxConcurrent` | whole number | half the processor count, at least 1 | 1 â 64 | <a id="media-variants-maxconcurrent"></a>How many resized copies one instance makes at the same time. Requests beyond it wait. |
-| `Media:Variants:Timeout` | `Media__Variants__Timeout` | duration (`[d.]hh:mm:ss`) | `00:00:10` | `00:00:01` â `00:01:00` | <a id="media-variants-timeout"></a>How long making one resized copy may take, waiting included. Past it, the original is sent and the file stops offering resized copies until it is replaced. |
+| `Media:Variants:MaxConcurrent` | `Media__Variants__MaxConcurrent` | whole number | half the processor count, at least 1 | 1 â 64 | <a id="media-variants-maxconcurrent"></a>How many images one instance resizes or crops at the same time: resized copies and crops share this limit. Requests beyond it wait; a crop that waits past the timeout is refused as busy and can be retried. |
+| `Media:Variants:Timeout` | `Media__Variants__Timeout` | duration (`[d.]hh:mm:ss`) | `00:00:10` | `00:00:01` â `00:01:00` | <a id="media-variants-timeout"></a>How long making one resized copy or one crop may take, waiting included. Past it, a resized copy is replaced by the original and the file stops offering resized copies until it is replaced; a crop is refused and nothing is saved. |
 
 ## Site export and import
 

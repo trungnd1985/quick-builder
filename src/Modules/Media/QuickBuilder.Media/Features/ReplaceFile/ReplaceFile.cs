@@ -120,6 +120,17 @@ internal sealed class ReplaceFileHandler(
                 return Result.Failure<MediaFileDto>(replaced.Error);
             }
 
+            // 070 research IP-12: a crop's recipe describes the bytes it made, not new ones, so a
+            // cropped file whose contents are replaced stops being "made from" its original.
+            var derivation = await database.FileDerivations
+                .AcrossAllSites("Admin replace of a file on a site named explicitly in the route (001 FR-011b).")
+                .FirstOrDefaultAsync(d => d.FileId == file.Id && d.SiteId == file.SiteId, cancellationToken)
+                .ConfigureAwait(false);
+            if (derivation is not null)
+            {
+                database.FileDerivations.Remove(derivation);
+            }
+
             database.OutboxMessages.Add(OutboxMessage.From(new FileChanged(
                 Guid.CreateVersion7(), clock.GetUtcNow(), file.SiteId, file.Id, FileChangeReasons.Replaced)));
             await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);

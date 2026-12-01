@@ -60,6 +60,100 @@ internal static class ImageFixtures
     /// <summary>A JPEG header cut off after its first bytes: detected as JPEG, unreadable by libvips.</summary>
     public static byte[] TruncatedJpeg => RotatedPhoto.AsSpan(0, 64).ToArray();
 
+    private static readonly Lazy<byte[][]> OrientedPhotoBytes = new(MakeOrientedPhotos);
+    private static readonly Lazy<byte[]> IccTaggedJpegBytes = new(MakeIccTaggedJpeg);
+
+    /// <summary>
+    /// Upright, each of the eight <see cref="OrientedPhoto"/>s is <see cref="QuadrantWidth"/> × 2 by
+    /// <see cref="QuadrantHeight"/> × 2 with these flat quadrant colours: top left, top right,
+    /// bottom left, bottom right (070 T001).
+    /// </summary>
+    public static readonly double[][] QuadrantColours =
+    [
+        [220, 30, 30],
+        [30, 200, 30],
+        [30, 30, 220],
+        [230, 220, 40],
+    ];
+
+    public const int QuadrantWidth = 150;
+
+    public const int QuadrantHeight = 100;
+
+    /// <summary>
+    /// A JPEG that shows the quadrant image upright once its EXIF <paramref name="orientation"/>
+    /// (1–8) is applied: its stored pixels are transformed so that turning it upright gives
+    /// <see cref="QuadrantColours"/> in place (070 T001, research IP-04).
+    /// </summary>
+    public static byte[] OrientedPhoto(int orientation) => OrientedPhotoBytes.Value[orientation - 1];
+
+    /// <summary>A 600 × 400 JPEG with an embedded Display P3 ICC profile (070 T001).</summary>
+    public static byte[] IccTaggedJpeg => IccTaggedJpegBytes.Value;
+
+    private static Image QuadrantImage()
+    {
+        var w = QuadrantWidth;
+        var h = QuadrantHeight;
+        Image Block(double[] colour) => (Image.Black(w, h, bands: 3) + colour).Cast(Enums.BandFormat.Uchar);
+
+        using var tl = Block(QuadrantColours[0]);
+        using var tr = Block(QuadrantColours[1]);
+        using var bl = Block(QuadrantColours[2]);
+        using var br = Block(QuadrantColours[3]);
+        using var grid = Image.Arrayjoin([tl, tr, bl, br], across: 2);
+        return grid.Copy(interpretation: Enums.Interpretation.Srgb);
+    }
+
+    private static byte[][] MakeOrientedPhotos()
+    {
+        using var upright = QuadrantImage();
+
+        // The eight symmetries of a rectangle. For each orientation, the one whose stored pixels
+        // come out upright under libvips' own autorot is the fixture: found, not hand-derived.
+        Func<Image, Image>[] candidates =
+        [
+            i => i.Copy(),
+            i => i.FlipHor(),
+            i => i.FlipVer(),
+            i => i.Rot180(),
+            i => i.Rot90(),
+            i => i.Rot270(),
+            i => i.Rot90().FlipHor(),
+            i => i.Rot270().FlipHor(),
+        ];
+
+        var result = new byte[8][];
+        for (var orientation = 1; orientation <= 8; orientation++)
+        {
+            foreach (var candidate in candidates)
+            {
+                using var stored = candidate(upright);
+                using var tagged = stored.Mutate(m => m.Set(GValue.GIntType, "orientation", orientation));
+                using var turned = tagged.Autorot();
+                if (turned.Width == upright.Width && turned.Height == upright.Height
+                    && (turned - upright).Abs().Max() == 0)
+                {
+                    result[orientation - 1] = tagged.JpegsaveBuffer(q: 95, keep: Enums.ForeignKeep.All);
+                    break;
+                }
+            }
+
+            if (result[orientation - 1] is null)
+            {
+                throw new InvalidOperationException($"No stored layout turns upright for orientation {orientation}.");
+            }
+        }
+
+        return result;
+    }
+
+    private static byte[] MakeIccTaggedJpeg()
+    {
+        using var image = PhotoImage(600, 400);
+        using var p3 = image.IccTransform("p3", embedded: false, inputProfile: "srgb");
+        return p3.JpegsaveBuffer(q: 92, keep: Enums.ForeignKeep.All);
+    }
+
     private static byte[] Photo(int width, int height, int orientation, int quality)
     {
         using var image = PhotoImage(width, height);

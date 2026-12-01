@@ -57,12 +57,12 @@ internal abstract record VariantResult
 /// property of the image: that request gets the original and nothing is withdrawn.
 /// </para>
 /// </remarks>
-internal sealed class VariantService : IDisposable
+internal sealed class VariantService
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(200);
 
     private readonly ConcurrentDictionary<VariantKey, Lazy<Task<Outcome>>> _inflight = new();
-    private readonly SemaphoreSlim _slots;
+    private readonly ImagingSlots _slots;
     private readonly IFileStorage _storage;
     private readonly VariantClaims _claims;
     private readonly IVariantEncoder _encoder;
@@ -75,6 +75,7 @@ internal sealed class VariantService : IDisposable
         IFileStorage storage,
         VariantClaims claims,
         IVariantEncoder encoder,
+        ImagingSlots slots,
         IServiceScopeFactory scopes,
         IOptions<MediaOptions> options,
         TimeProvider clock,
@@ -85,13 +86,11 @@ internal sealed class VariantService : IDisposable
         _storage = storage;
         _claims = claims;
         _encoder = encoder;
+        _slots = slots;
         _scopes = scopes;
         _options = options;
         _clock = clock;
         _logger = logger;
-
-        var slots = options.Value.Variants.MaxConcurrent;
-        _slots = new SemaphoreSlim(slots, slots);
     }
 
     private enum OutcomeKind
@@ -133,8 +132,6 @@ internal sealed class VariantService : IDisposable
                 return new VariantResult.Fallback();
         }
     }
-
-    public void Dispose() => _slots.Dispose();
 
     /// <summary>Joins this process's production of <paramref name="key"/>, starting it if there is none.</summary>
     private Task<Outcome> ProduceOnceAsync(MediaFile file, VariantKey key, StorageKey storageKey)
@@ -254,18 +251,7 @@ internal sealed class VariantService : IDisposable
         }
         finally
         {
-            if (encoding.IsCompleted)
-            {
-                _slots.Release();
-            }
-            else
-            {
-                _ = encoding.ContinueWith(
-                    t => { _ = t.Exception; _slots.Release(); },
-                    CancellationToken.None,
-                    TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default);
-            }
+            _slots.ReleaseAfter(encoding);
         }
     }
 

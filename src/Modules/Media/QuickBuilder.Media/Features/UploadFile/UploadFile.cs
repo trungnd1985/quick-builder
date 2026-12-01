@@ -28,7 +28,7 @@ internal sealed record UploadFileCommand(
 /// Stores one uploaded file in a site's library (003 US1, FR-006 to FR-011; 013 FR-010, FR-027).
 /// </summary>
 /// <remarks>
-/// <see cref="UploadPipeline"/> validates and stores the bytes; this records them. A file
+/// <see cref="UploadPipeline"/> validates and stores the bytes; <see cref="LibraryWriter"/> records them. A file
 /// appears in the library, and is served, only once its bytes are durably stored (FR-011). If
 /// the insert fails, the bytes are removed straight away; if even that fails, the orphan sweep
 /// removes them later (FR-012). The folder, when given, is checked before any byte is stored.
@@ -37,10 +37,7 @@ internal sealed class UploadFileHandler(
     MediaDbContext database,
     ISiteDirectory sites,
     UploadPipeline pipeline,
-    MediaFileMapper mapper,
-    ThumbnailQueue thumbnails,
-    TimeProvider clock,
-    ILogger<UploadFileHandler> logger) : ICommandHandler<UploadFileCommand, Result<MediaFileDto>>
+    LibraryWriter writer) : ICommandHandler<UploadFileCommand, Result<MediaFileDto>>
 {
     public async Task<Result<MediaFileDto>> HandleAsync(UploadFileCommand command, CancellationToken cancellationToken)
     {
@@ -70,54 +67,13 @@ internal sealed class UploadFileHandler(
             return Result.Failure<MediaFileDto>(stored.Error);
         }
 
-        var upload = stored.Value;
-        var file = MediaFile.Create(
-            fileId,
-            command.SiteId,
-            upload.FileName,
-            upload.Type,
-            upload.Extension,
-            upload.SizeBytes,
-            clock.GetUtcNow(),
-            command.UserId,
-            key.Value,
-            command.FolderId,
-            upload.Metadata,
-            upload.MetadataState);
+        var added = await writer.AddAsync(
+            new LibraryEntry(stored.Value, fileId, command.SiteId, command.UserId, command.FolderId, command.PathBase),
+            cancellationToken).ConfigureAwait(false);
 
-        database.MediaFiles.Add(file);
-
-        try
-        {
-            await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
-        {
-            SqlState: PostgresErrorCodes.ForeignKeyViolation,
-            ConstraintName: "fk_media_files_folder",
-        })
-        {
-            // The folder was deleted while the bytes were arriving.
-            await pipeline.RemoveAsync(key, CancellationToken.None).ConfigureAwait(false);
-            return Result.Failure<MediaFileDto>(MediaErrors.FolderNotFound);
-        }
-        catch
-        {
-            await pipeline.RemoveAsync(key, CancellationToken.None).ConfigureAwait(false);
-            throw;
-        }
-
-        // Identifiers only: a file's name can itself be personal data (FR-030).
-        logger.LogInformation(
-            "Media file {MediaFileId} ({ContentType}, {SizeBytes} bytes) added to site {SiteId}.",
-            fileId, upload.Type.Mime, upload.SizeBytes, command.SiteId);
-
-        // 013 MV-13: the thumbnail is produced right after, without holding up this answer.
-        thumbnails.Enqueue(file);
-
-        var dto = await mapper.MapAsync([file], command.SiteId, command.PathBase, checkAvailability: false, cancellationToken)
-            .ConfigureAwait(false);
-        return Result.Success(dto[0]);
+        return added.IsFailure
+            ? Result.Failure<MediaFileDto>(added.Error)
+            : Result.Success(added.Value.Dto);
     }
 }
 

@@ -26,6 +26,10 @@ internal sealed class MediaDbContext(DbContextOptions<MediaDbContext> options, I
 
     internal DbSet<StorageCheckMissing> StorageCheckMissing => Set<StorageCheckMissing>();
 
+    internal DbSet<ImagePresetListRow> ImagePresetLists => Set<ImagePresetListRow>();
+
+    internal DbSet<FileDerivation> FileDerivations => Set<FileDerivation>();
+
     internal DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
     internal DbSet<ProcessedEvent> ProcessedEvents => Set<ProcessedEvent>();
@@ -139,6 +143,7 @@ internal sealed class MediaDbContext(DbContextOptions<MediaDbContext> options, I
         });
 
         ConfigureLibrary(modelBuilder);
+        ConfigureCrops(modelBuilder);
 
         // Every module context carries the outbox: OutboxRetentionService reads
         // Set<OutboxMessage>() from each of them (003 analysis U1).
@@ -233,6 +238,65 @@ internal sealed class MediaDbContext(DbContextOptions<MediaDbContext> options, I
                 .HasConstraintName("fk_storage_check_missing_check");
 
             entity.HasQueryFilter(QueryFilters.Site, m => m.SiteId == CurrentSiteId);
+        });
+    }
+
+    /// <summary>070 data-model.md §2, §3: site preset lists and what cropped files were made from.</summary>
+    private void ConfigureCrops(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<ImagePresetListRow>(entity =>
+        {
+            entity.ToTable("image_preset_lists", Schema, table =>
+                table.HasCheckConstraint("ck_image_preset_lists_revision", "revision >= 1"));
+
+            entity.HasKey(e => e.SiteId).HasName("pk_image_preset_lists");
+            entity.Property(e => e.SiteId).ValueGeneratedNever();
+            entity.Property(e => e.Entries).HasColumnType("jsonb").IsRequired();
+
+            // FR-022: a save against a stale revision fails as media.conflict.
+            entity.Property(e => e.Revision).IsConcurrencyToken();
+
+            entity.HasQueryFilter(QueryFilters.Site, l => l.SiteId == CurrentSiteId);
+        });
+
+        modelBuilder.Entity<FileDerivation>(entity =>
+        {
+            entity.ToTable("file_derivations", Schema, table =>
+            {
+                table.HasCheckConstraint(
+                    "ck_file_derivations_area",
+                    "area_x >= 0 AND area_y >= 0 AND area_width > 0 AND area_height > 0");
+                table.HasCheckConstraint(
+                    "ck_file_derivations_target",
+                    "(target_width IS NULL) = (target_height IS NULL)");
+                table.HasCheckConstraint(
+                    "ck_file_derivations_format",
+                    "format IN ('original', 'jpeg', 'png', 'webp')");
+            });
+
+            entity.HasKey(e => e.FileId).HasName("pk_file_derivations");
+            entity.Property(e => e.FileId).ValueGeneratedNever();
+            entity.Property(e => e.PresetKey).HasMaxLength(FileDerivation.MaxPresetKeyLength);
+            entity.Property(e => e.PresetName).HasMaxLength(ImagePresetList.MaxNameLength);
+            entity.Property(e => e.Format).HasMaxLength(8).IsRequired();
+            entity.Ignore(e => e.Area);
+
+            // The row goes with its own file when that is purged. The original (source_file_id)
+            // has no foreign key on purpose: it may be purged first (FR-013, IP-12).
+            entity
+                .HasOne<MediaFile>()
+                .WithOne()
+                .HasForeignKey<FileDerivation>(e => e.FileId)
+                .OnDelete(DeleteBehavior.Cascade)
+                .HasConstraintName("fk_file_derivations_file");
+
+            // IP-07: one file per save attempt, whatever the retries.
+            entity
+                .HasIndex(e => new { e.SiteId, e.AttemptId })
+                .IsUnique()
+                .HasDatabaseName("ix_file_derivations_site_attempt");
+
+            entity.HasQueryFilter(QueryFilters.Site, d => d.SiteId == CurrentSiteId);
         });
     }
 }

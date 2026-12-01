@@ -5,12 +5,14 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using QuickBuilder.Media.Contracts;
 using QuickBuilder.Media.Contracts.Events;
+using QuickBuilder.Media.Features.CropImage;
 using QuickBuilder.Media.Features.DeleteFile;
 using QuickBuilder.Media.Features.Folders;
 using QuickBuilder.Media.Features.GetFile;
 using QuickBuilder.Media.Features.GetFileContent;
 using QuickBuilder.Media.Features.GetFileUsage;
 using QuickBuilder.Media.Features.GetFileVariant;
+using QuickBuilder.Media.Features.ImagePresets;
 using QuickBuilder.Media.Features.ListFiles;
 using QuickBuilder.Media.Features.MoveFiles;
 using QuickBuilder.Media.Features.ReplaceFile;
@@ -94,6 +96,7 @@ public static class MediaModule
 
         // 013: the shared upload and replace pipeline, folders, and eager thumbnails (MV-13).
         services.AddScoped<UploadPipeline>();
+        services.AddScoped<LibraryWriter>();
         services.AddScoped<FolderWrites>();
         services.AddSingleton<ThumbnailQueue>();
         services.AddSingleton<ImagingRuntime>();
@@ -101,6 +104,8 @@ public static class MediaModule
 
         // 013 MV-12, MV-13: variants produced once, stored, and thumbnails right after upload.
         services.AddSingleton<IVariantEncoder, VariantEncoder>();
+        services.AddSingleton<ICropEncoder, CropEncoder>();
+        services.AddSingleton<ImagingSlots>();
         services.AddSingleton<VariantClaims>();
         services.AddSingleton<VariantService>();
         services.AddScoped<VariantResponder>();
@@ -153,6 +158,12 @@ public static class MediaModule
 
         // 013 (contracts/media-api.yaml).
         services.AddScoped<IQueryHandler<GetFileQuery, Result<MediaFileDto>>, GetFileHandler>();
+
+        // 070: image presets and crops.
+        services.AddScoped<ImagePresetStore>();
+        services.AddScoped<ICommandHandler<CropImageCommand, CropOutcome>, CropImageHandler>();
+        services.AddScoped<ICommandHandler<SaveImagePresetsCommand, PresetSaveOutcome>, SaveImagePresetsHandler>();
+        services.AddScoped<IQueryHandler<GetImagePresetsQuery, Result<ImagePresetListResponse>>, GetImagePresetsHandler>();
         services.AddScoped<ICommandHandler<UpdateFileCommand, Result<MediaFileDto>>, UpdateFileHandler>();
         services.AddScoped<ICommandHandler<MoveFilesCommand, Result>, MoveFilesHandler>();
         services.AddScoped<IQueryHandler<ListFoldersQuery, Result<MediaFolderTreeDto>>, ListFoldersHandler>();

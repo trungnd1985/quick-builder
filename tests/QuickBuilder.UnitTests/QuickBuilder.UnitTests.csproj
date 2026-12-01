@@ -50,6 +50,8 @@
   <!-- 013 T045: images generated at test time (tests/fixtures/media/ImageFixtures.cs). -->
   <ItemGroup>
     <Compile Include="../fixtures/media/ImageFixtures.cs" Link="Fixtures/ImageFixtures.cs" />
+    <!-- 070 T002: crop geometry cases shared with the admin (cropGeometry.spec.ts). -->
+    <None Include="../fixtures/media/crop-vectors.json" Link="Fixtures/crop-vectors.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!--

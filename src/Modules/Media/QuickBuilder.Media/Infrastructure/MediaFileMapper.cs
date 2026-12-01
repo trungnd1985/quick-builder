@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using QuickBuilder.Identity.Contracts;
@@ -7,6 +8,7 @@ using QuickBuilder.Media.Domain;
 using QuickBuilder.Media.Imaging;
 using QuickBuilder.Pages.Contracts.Media;
 using QuickBuilder.Pages.Contracts.Publishing;
+using QuickBuilder.Shared.Infrastructure.MultiSite;
 using QuickBuilder.Shared.Infrastructure.Storage;
 using QuickBuilder.Shared.Kernel.Authorization;
 
@@ -21,9 +23,11 @@ namespace QuickBuilder.Media.Infrastructure;
 /// for the page's usage, and works out <c>canDelete</c> and <c>canReplace</c> with the same
 /// rules the handlers enforce (<see cref="MediaFileRules"/>). For listings it also checks that
 /// each file's bytes are still there, so a file removed from storage by hand shows as
-/// unavailable instead of failing the page (003 spec edge case).
+/// unavailable instead of failing the page (003 spec edge case). For crops it adds what each
+/// file was made from, with one query for the page and one for the originals (070 FR-013).
 /// </remarks>
 internal sealed class MediaFileMapper(
+    MediaDbContext database,
     IUserDirectory users,
     IAccessEvaluator access,
     IFileStorage storage,
@@ -63,6 +67,8 @@ internal sealed class MediaFileMapper(
             ? await FindMissingAsync(files, cancellationToken).ConfigureAwait(false)
             : [];
 
+        var derivations = await DerivationsAsync(files, siteId, cancellationToken).ConfigureAwait(false);
+
         if (missing.Count > 0)
         {
             logger.LogWarning(
@@ -98,9 +104,29 @@ internal sealed class MediaFileMapper(
                     AdminVariants(pathBase, f),
                     ThumbnailPath(pathBase, f),
                     ToDto(used),
-                    CanReplace: mayChange);
+                    CanReplace: mayChange,
+                    CanCrop: rights.Upload && !missing.Contains(f.Id) && IsCroppable(f),
+                    Derivation: derivations.GetValueOrDefault(f.Id));
             }),
         ];
+    }
+
+    /// <summary>
+    /// Whether a file's contents can be cropped at all (070 FR-001, research IP-04, IP-06): a still
+    /// JPEG, PNG or WebP image, or AVIF where libvips reads it, whose dimensions are recorded.
+    /// </summary>
+    public bool IsCroppable(MediaFile file)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        return !file.IsAnimated
+            && !file.IsTrashed
+            && file.MetadataState == MediaMetadataState.Recorded
+            && file.ContentType switch
+            {
+                "image/jpeg" or "image/png" or "image/webp" => true,
+                "image/avif" => imaging.AvifVariants,
+                _ => false,
+            };
     }
 
     /// <summary>The file's public address under <paramref name="pathBase"/> (FR-013, research M-11, MV-08).</summary>
@@ -160,6 +186,47 @@ internal sealed class MediaFileMapper(
         _ => ((short)state).ToString(CultureInfo.InvariantCulture),
     };
 
+    /// <summary>What each of <paramref name="files"/> was cropped from, by file id (070 data-model.md §5).</summary>
+    private async Task<Dictionary<Guid, MediaDerivationDto>> DerivationsAsync(
+        IReadOnlyList<MediaFile> files, Guid siteId, CancellationToken cancellationToken)
+    {
+        var ids = files.Select(f => f.Id).ToList();
+        var rows = await database.FileDerivations
+            .AcrossAllSites("Admin read of a site named explicitly in the route (001 FR-011b).")
+            .AsNoTracking()
+            .Where(d => d.SiteId == siteId && ids.Contains(d.FileId))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        if (rows.Count == 0)
+        {
+            return [];
+        }
+
+        // The originals still in the library; a trashed one is filtered out like a deleted one.
+        var sourceIds = rows.Where(r => r.SourceFileId is not null).Select(r => r.SourceFileId!.Value).Distinct().ToList();
+        var sources = await database.MediaFiles
+            .AcrossAllSites("Admin read of a site named explicitly in the route (001 FR-011b).")
+            .AsNoTracking()
+            .Where(f => f.SiteId == siteId && sourceIds.Contains(f.Id))
+            .Select(f => new { f.Id, f.FileName })
+            .ToDictionaryAsync(f => f.Id, f => f.FileName, cancellationToken)
+            .ConfigureAwait(false);
+
+        return rows.ToDictionary(r => r.FileId, r => ToDto(r, sources));
+    }
+
+    private static MediaDerivationDto ToDto(FileDerivation row, Dictionary<Guid, string> sources) => new(
+        row.SourceFileId is { } id && sources.TryGetValue(id, out var name) ? new MediaDerivationSourceDto(id, name) : null,
+        row.SourceContentVersion,
+        row.SourceWidth,
+        row.SourceHeight,
+        row.PresetKey is null && row.PresetId is null ? null : new MediaDerivationPresetDto(row.PresetKey, row.PresetId, row.PresetName),
+        new MediaCropAreaDto(row.AreaX, row.AreaY, row.AreaWidth, row.AreaHeight),
+        row.TargetWidth is { } w && row.TargetHeight is { } h ? new MediaSizeDto(w, h) : null,
+        row.Enlarged,
+        row.Format);
+
     private static UserSummaryDto Person(Dictionary<Guid, UserSummaryDto> directory, Guid id) =>
         directory.GetValueOrDefault(id) ?? new UserSummaryDto(id, string.Empty);
 
@@ -196,11 +263,12 @@ internal static class MediaFileRules
         var deleteAny = await access.HasCapabilityAsync(MediaCapabilities.Delete, siteId, cancellationToken).ConfigureAwait(false);
         var deleteOwn = await access.HasCapabilityAsync(MediaCapabilities.DeleteOwn, siteId, cancellationToken).ConfigureAwait(false);
         var publish = await access.HasCapabilityAsync(PublishingCapabilities.Manage, siteId, cancellationToken).ConfigureAwait(false);
-        return new Rights(deleteAny, deleteOwn, publish);
+        var upload = await access.HasCapabilityAsync(MediaCapabilities.Upload, siteId, cancellationToken).ConfigureAwait(false);
+        return new Rights(deleteAny, deleteOwn, publish, upload);
     }
 
     /// <summary>The caller's capabilities that decide delete and replace.</summary>
-    public sealed record Rights(bool DeleteAny, bool DeleteOwn, bool Publish)
+    public sealed record Rights(bool DeleteAny, bool DeleteOwn, bool Publish, bool Upload = false)
     {
         /// <summary>
         /// Another person's file needs delete-any (003); a file visitors can see needs the

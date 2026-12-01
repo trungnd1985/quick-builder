@@ -138,6 +138,38 @@ internal static class MediaErrors
     public static readonly Error CountChanged = Error.Conflict(
         QuickBuilder.Shared.Infrastructure.Trash.TrashErrorCodes.CountChanged,
         "The trash changed since you looked. Confirm again.");
+
+    // --- 070 (contracts/media-api.yaml); fields go through ToActionResult's extensions -------
+
+    public static readonly Error CropUnsupported = Error.Validation(
+        "media.crop_unsupported",
+        "This file cannot be cropped. Only still JPEG, PNG, WebP and AVIF images whose size is known can.");
+
+    public static Error InvalidCrop(string detail) => Error.Validation("media.invalid_crop", detail);
+
+    public static readonly Error CropFailed = Error.Validation(
+        "media.crop_failed",
+        "The image could not be cropped. Nothing was saved.");
+
+    public static readonly Error Busy = new(
+        "media.busy",
+        "The server is busy with other images. Try again in a moment.");
+
+    public static readonly Error PresetNotFound = Error.Validation(
+        "media.preset_not_found",
+        "That preset is not on this site's list, or it is hidden.");
+
+    public static readonly Error InvalidPresets = Error.Validation(
+        "media.preset_invalid",
+        "The preset list is not valid.");
+
+    public static readonly Error PresetNameTaken = Error.Validation(
+        "media.preset_name_taken",
+        "Two presets have the same name.");
+
+    public static readonly Error PresetLimit = Error.Validation(
+        "media.preset_limit",
+        "A site can have at most 50 presets of its own.");
 }
 
 /// <summary>
@@ -153,7 +185,7 @@ internal static class MediaErrorResults
             or "media.folder_conflict" or "media.storage_check_running" => StatusCodes.Status409Conflict,
         "media.too_large" => StatusCodes.Status413PayloadTooLarge,
         "media.unsupported_type" => StatusCodes.Status415UnsupportedMediaType,
-        "media.storage_unavailable" => StatusCodes.Status503ServiceUnavailable,
+        "media.storage_unavailable" or "media.busy" => StatusCodes.Status503ServiceUnavailable,
         "media.storage_full" => StatusCodes.Status507InsufficientStorage,
         _ => StatusCodes.Status400BadRequest,
     };
@@ -199,7 +231,7 @@ internal static class MediaErrorResults
         var problem = new ProblemDetails
         {
             Type = $"https://quickbuilder.dev/errors/{error.Code.Replace('.', '/')}",
-            Title = TitleFor(status),
+            Title = error.Code == "media.busy" ? "Busy" : TitleFor(status),
             Status = status,
             Detail = error.Message,
         };

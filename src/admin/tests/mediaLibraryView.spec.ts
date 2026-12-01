@@ -129,6 +129,7 @@ async function renderView() {
     routes: [
       { path: '/sites', name: 'sites', component: { template: '<div />' } },
       { path: '/sites/:siteId/media', name: 'site-media', component: MediaLibraryView },
+      { path: '/sites/:siteId/media/presets', name: 'site-media-presets', component: { template: '<div />' } },
     ],
   })
   await router.push(`/sites/${SITE}/media`)

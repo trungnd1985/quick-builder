@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using QuickBuilder.Media.Domain;
@@ -48,6 +49,12 @@ internal sealed partial class MediaArchivePart
             files++;
 
             var subject = new TransferSubject(ArchiveKinds.MediaFile, file.Id, file.FileName);
+            if (file.Derivation is { } made && DerivationProblem(made) is { } problem)
+            {
+                // 070: like the preset list, a crop record that could not have been saved refuses the archive.
+                context.Report.Error("transfer.document_invalid", subject, $"The record of what this file was cropped from is not valid: {problem}");
+            }
+
             if (file.Bytes == MediaFileRow.Missing || !context.Archive.HasMedia(file.Id))
             {
                 context.Report.Warning("transfer.media_missing", subject, "The archive holds its details but not its content.");
@@ -71,6 +78,15 @@ internal sealed partial class MediaArchivePart
 
         context.Report.Count(ArchiveKinds.Folder, folders.Count);
         context.Report.Count(ArchiveKinds.MediaFile, files);
+
+        // 070: a preset list that would be refused as a save refuses the archive (contracts/site-archive-media.md).
+        if (await PresetsAsync(context.Archive, cancellationToken).ConfigureAwait(false) is { Error: { } invalid })
+        {
+            context.Report.Error(
+                "transfer.document_invalid",
+                new TransferSubject(ArchiveKinds.MediaFile, context.Manifest.Source.SiteId, PresetsEntry),
+                $"The site's image presets are not valid: {invalid.Message}");
+        }
 
         if (context.Mode == ImportMode.Restore)
         {
@@ -101,6 +117,7 @@ internal sealed partial class MediaArchivePart
             await database.MediaFiles.IncludingTrash("A restore import replaces the whole site, its trash included (021 TR-17).").ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
             await database.Folders.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
             await database.FolderTrees.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+            await database.ImagePresetLists.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
         }
 
         // Folders, parents first, through the same structure rules as creating them by hand. A
@@ -151,6 +168,7 @@ internal sealed partial class MediaArchivePart
         }
 
         context.Report.Imported(ArchiveKinds.Folder, added);
+        await ApplyPresetsAsync(context, site, cancellationToken).ConfigureAwait(false);
         await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
 
         long imported = 0;
@@ -228,6 +246,11 @@ internal sealed partial class MediaArchivePart
             }
 
             database.MediaFiles.Add(file);
+            if (row.Derivation is { } made)
+            {
+                database.FileDerivations.Add(Derivation(context, site, id, made));
+            }
+
             imported++;
             if (imported % Batch == 0)
             {
@@ -239,6 +262,110 @@ internal sealed partial class MediaArchivePart
         await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         database.ChangeTracker.Clear();
         context.Report.Imported(ArchiveKinds.MediaFile, imported);
+    }
+
+    /// <summary>
+    /// The archive's preset list, validated as a save would be; null when the archive has none,
+    /// which means the built-in defaults (070 FR-026).
+    /// </summary>
+    private async Task<PresetValidation?> PresetsAsync(IArchiveReader archive, CancellationToken cancellationToken)
+    {
+        if (!archive.HasLines(PartName, PresetsEntry))
+        {
+            return null;
+        }
+
+        var rows = await Lines<MediaPresetsRow>(archive, PresetsEntry, cancellationToken).ConfigureAwait(false);
+        if (rows.Count != 1 || rows[0].Entries.ValueKind != JsonValueKind.Array)
+        {
+            return new PresetValidation(null, MediaErrors.InvalidPresets, [], null, null);
+        }
+
+        // Built-ins are normalised as on any read, so an archive from a release with other built-ins
+        // still imports. A custom preset reading drops (no id, name or known format) means a
+        // hand-edited archive: refused, not tidied.
+        var stored = ImagePresetList.FromJson(rows[0].Entries.GetRawText());
+        var written = JsonSerializer.Deserialize<List<ImagePresetList.EntryJson>>(rows[0].Entries.GetRawText(), PresetJson) ?? [];
+        if (written.Count(e => e.Kind == "custom") != stored.Entries.Count(e => e is PresetEntry.Custom))
+        {
+            return new PresetValidation(null, MediaErrors.InvalidPresets, [], null, null);
+        }
+
+        return ImagePresetList.Validate(stored.Entries, options.Value.MaxImagePixels);
+    }
+
+    private static readonly JsonSerializerOptions PresetJson = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// A new site and a restore take the archive's list (a restore has already removed the site's
+    /// own, so without one it goes back to the defaults); a merge keeps the target's own list and
+    /// only adds the archive's when it has none.
+    /// </summary>
+    private async Task ApplyPresetsAsync(PartApplyContext context, Guid site, CancellationToken cancellationToken)
+    {
+        var archived = await PresetsAsync(context.Archive, cancellationToken).ConfigureAwait(false);
+        if (archived?.List is { } list
+            && !await database.ImagePresetLists.AnyAsync(cancellationToken).ConfigureAwait(false))
+        {
+            database.ImagePresetLists.Add(ImagePresetListRow.Create(site, list, DateTimeOffset.UtcNow, Guid.Empty));
+        }
+    }
+
+    /// <summary>
+    /// Why an archived crop record could not have been saved; null when it could. Checked before
+    /// anything is applied, so a bad row is a report line, not a failed write.
+    /// </summary>
+    private static string? DerivationProblem(MediaDerivationRow row)
+    {
+        if (row.Area is not { } area || area.X < 0 || area.Y < 0 || area.Width < 1 || area.Height < 1)
+        {
+            return "its area is missing or empty.";
+        }
+
+        if (row.Target is { } target && (target.Width < 1 || target.Height < 1))
+        {
+            return "its target size is not positive.";
+        }
+
+        if (!OutputFormats.TryParse(row.Format, out _))
+        {
+            return "its format is unknown.";
+        }
+
+        if (row.PresetKey?.Length > FileDerivation.MaxPresetKeyLength || row.PresetName?.Length > ImagePresetList.MaxNameLength)
+        {
+            return "its preset key or name is too long.";
+        }
+
+        return null;
+    }
+
+    /// <summary>A crop's record, pointing at the original as imported, with a fresh attempt id. <see cref="DerivationProblem"/> has passed it.</summary>
+    private static FileDerivation Derivation(PartApplyContext context, Guid site, Guid fileId, MediaDerivationRow row)
+    {
+        Guid? source = row.SourceFileId is { } archived ? context.Ids.Resolve(ArchiveKinds.MediaFile, archived) : null;
+        if (!OutputFormats.TryParse(row.Format, out var format))
+        {
+            throw new ArchiveFormatException("A crop record's format is unknown.");
+        }
+
+        return FileDerivation.For(
+            fileId,
+            site,
+            Guid.NewGuid(),
+            source,
+            row.SourceContentVersion,
+            row.SourceWidth,
+            row.SourceHeight,
+            row.PresetKey,
+            row.PresetId,
+            row.PresetName,
+            new CropArea(row.Area.X, row.Area.Y, row.Area.Width, row.Area.Height),
+            row.Target?.Width,
+            row.Target?.Height,
+            row.Enlarged,
+            format,
+            row.CreatedAtUtc);
     }
 
     /// <summary>

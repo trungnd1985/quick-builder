@@ -29,6 +29,7 @@ internal sealed class MediaIsolationProbe : ISiteIsolationProbe
         "GET api/v1/media/sites/{siteId:guid}/files/{fileId:guid}/variants/{width:int}",
         "GET api/v1/media/sites/{siteId:guid}/files/{fileId:guid}/usage",
         "PUT api/v1/media/sites/{siteId:guid}/files/{fileId:guid}/content",
+        "POST api/v1/media/sites/{siteId:guid}/files/{fileId:guid}/crops",
     ];
 
     public string? NeverIssuedPublicPath => MediaApi.PublicPath(Guid.NewGuid(), "png");
@@ -53,6 +54,15 @@ internal sealed class MediaIsolationProbe : ISiteIsolationProbe
         yield return new ProbeRequest(HttpMethod.Get, $"{MediaApi.FilesPath(siteId)}/{file}/usage", ProbeKind.Addressed);
         yield return new ProbeRequest(HttpMethod.Put, $"{MediaApi.FilesPath(siteId)}/{file}/content?expectedContentVersion=1", ProbeKind.Addressed);
         yield return new ProbeRequest(HttpMethod.Patch, $"{MediaApi.FilesPath(siteId)}/{file}", ProbeKind.Addressed, new { altText = "probe" });
+
+        // 070: cropping another site's image is not found, never a new file here.
+        yield return new ProbeRequest(HttpMethod.Post, $"{MediaApi.FilesPath(siteId)}/{file}/crops", ProbeKind.Addressed, new
+        {
+            attemptId = Guid.NewGuid(),
+            expectedContentVersion = 1,
+            area = new { x = 0, y = 0, width = 1, height = 1 },
+            target = new { free = true },
+        });
         yield return new ProbeRequest(HttpMethod.Delete, $"{MediaApi.FilesPath(siteId)}/{file}", ProbeKind.Addressed);
         yield return new ProbeRequest(HttpMethod.Patch, $"{LibraryApi.FoldersPath(siteId)}/{folder}", ProbeKind.Addressed, new { name = "probe" });
         yield return new ProbeRequest(HttpMethod.Delete, $"{LibraryApi.FoldersPath(siteId)}/{folder}", ProbeKind.Addressed);

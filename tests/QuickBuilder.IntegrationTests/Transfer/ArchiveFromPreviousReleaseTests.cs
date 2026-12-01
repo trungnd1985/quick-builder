@@ -50,6 +50,15 @@ public sealed class ArchiveFromPreviousReleaseTests(DatabaseFixture database)
         var tokens = await QuickBuilder.IntegrationTests.Editor.EditorApi.GetOkAsync(admin, done.GetProperty("siteId").GetGuid()).ConfigureAwait(true);
         Assert.False(tokens.GetProperty("document").TryGetProperty("radii", out _) && !tokens.GetProperty("isDefault").GetBoolean());
         Assert.Contains("--qb-radius-radius-md:", html, StringComparison.Ordinal);
+
+        // 070 FR-026: an archive from before image presets imports with the six built-in ones and
+        // no record of crops.
+        var siteId = done.GetProperty("siteId").GetGuid();
+        var presets = await QuickBuilder.IntegrationTests.Media.CropApi.PresetsOkAsync(admin, siteId).ConfigureAwait(true);
+        Assert.Equal(0, presets.GetProperty("revision").GetInt64());
+        Assert.Equal(6, presets.GetProperty("presets").GetArrayLength());
+        var files = await QuickBuilder.IntegrationTests.Media.LibraryApi.ListAllAsync(admin, siteId).ConfigureAwait(true);
+        Assert.All(files, f => Assert.Null(f.Derivation));
     }
 
     [Fact]

@@ -64,6 +64,51 @@ by default), the original is served instead and the image offers no copies.
 typically add 30–60 % to the bytes of the images they belong to. They need no backup: lost
 copies are made again on request. GIFs, PDFs and images too small for any width have none.
 
+## Cropping and resizing to a size
+
+Members who can upload can turn an image into a **new file** of an exact size. They use
+**Crop and resize** in an image's details, or on its row just after it is uploaded. They
+choose a named size (a *preset*), type a width and height, or crop freely, and then place a
+frame over the part of the image to keep. The original file never changes. The new file is
+an ordinary library file: it sits in the original's folder, starts with the original's
+alternative text, and gets its own resized copies.
+
+- **Who can do it**: anyone holding the upload capability (Administrators, Designers and
+  Editors by default). Still JPEG, PNG, WebP and AVIF images can be cropped. GIFs,
+  animated images and PDFs cannot.
+- **What a crop contains**: the crop has no camera details and no location, even when the
+  original has them, because it is a new image the product made. It is converted to sRGB,
+  so its colours match the original's.
+- **Formats**: a crop keeps the original's format, or the member chooses JPEG, PNG or WebP.
+  The built-in Social share preset makes JPEG, which every social network shows. JPEG has
+  no transparency, so transparent areas become white, and the dialog warns about this.
+- **No enlargement by default**: when the chosen area is smaller than the size asked for,
+  the crop is saved at the largest size of that shape the area holds. The member can choose
+  **Enlarge to exact size** instead, after a warning that the image may look soft.
+- **Crop again**: a cropped file remembers what it was made from. **Crop again from
+  original** reopens the same settings over the original's current contents, for example
+  after the original was replaced, and saves another new file. Replacing the crop's own
+  contents makes it an ordinary file again.
+- **Load**: cropping and resized copies share `Media:Variants:MaxConcurrent` and
+  `Media:Variants:Timeout`. A crop that cannot start in time is answered "busy", and the
+  member can retry with one click. Saving the same crop twice never makes two files.
+
+### Image presets
+
+Every site starts with six built-in presets: Banner / hero (1920 × 600), Social share
+(1200 × 630), Square (1080 × 1080), Portrait / story (1080 × 1920), Card (800 × 600) and
+Thumbnail (400 × 400). Under **Media → Image presets**, **Designers and Administrators**
+(the `media.presets.manage` capability) can:
+
+- add presets of the site's own, at most 50, each with a name, a size from 16 to 8,000
+  pixels per side, and a default format;
+- rename, resize, reorder and delete them;
+- hide built-in presets the site does not use.
+
+Editors see the list but cannot change it. Changing or deleting a preset never changes
+files already cropped with it. Presets and crop records travel with site exports. An export
+made before this feature imports with the built-in presets.
+
 ## Clean-up
 
 Hourly jobs keep storage tidy, and none ever touches a file that has a library entry:

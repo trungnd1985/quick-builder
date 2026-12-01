@@ -15,5 +15,5 @@ public sealed class MediaPartGoldenTests
         () => ArchiveGolden.Pins(
             new MediaFileRow(Guid.CreateVersion7(), null, "logo.png", "image/png", "png", 1234, new string('a', 64), "Logo", 64, 32, false, 2,
                 ArchiveGolden.At, Guid.CreateVersion7(), ArchiveGolden.At, Guid.CreateVersion7(), MediaFileRow.Included),
-            "id,folderId,fileName,contentType,extension,sizeBytes,sha256,altText,width,height,isAnimated,contentVersion,uploadedAtUtc,uploadedBy,replacedAtUtc,replacedBy,bytes"));
+            "id,folderId,fileName,contentType,extension,sizeBytes,sha256,altText,width,height,isAnimated,contentVersion,uploadedAtUtc,uploadedBy,replacedAtUtc,replacedBy,bytes,derivation"));
 }
