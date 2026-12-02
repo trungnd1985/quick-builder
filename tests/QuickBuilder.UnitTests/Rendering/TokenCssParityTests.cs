@@ -45,6 +45,29 @@ public sealed class TokenCssParityTests
         Assert.Equal("initial", css.Value(null, TokenKind.Space, null));
     }
 
+    // 066: a set saved before radii existed uses the default radii. Mirrors tokenCss.spec.ts.
+    [Fact]
+    public void Corner_radii_fall_back_to_the_defaults_only_for_a_set_without_any()
+    {
+        const string Base = """
+            "schemaVersion":1,"colors":[],"typography":{"headingFont":"system-ui","bodyFont":"system-ui","baseSizePx":16,"sizes":[]},"spacing":[]
+            """;
+        using var old = JsonDocument.Parse("{" + Base + "}");
+        using var own = JsonDocument.Parse("{" + Base + ""","radii":[{"id":"radius-card","name":"Card","rem":0.75}]}""");
+        using var refs = JsonDocument.Parse("""{"md":{"token":"radius-md"},"card":{"token":"radius-card"}}""");
+        var md = refs.RootElement.GetProperty("md");
+        var card = refs.RootElement.GetProperty("card");
+
+        var oldCss = TokenCss.For(old.RootElement);
+        Assert.Contains(new KeyValuePair<string, string>("--qb-radius-radius-md", "calc(var(--qb-base-size) * 0.5)"), oldCss.Properties());
+        Assert.Equal("var(--qb-radius-radius-md)", oldCss.ValueIfSet(md, TokenKind.Radius));
+
+        var ownCss = TokenCss.For(own.RootElement);
+        Assert.Contains(new KeyValuePair<string, string>("--qb-radius-radius-card", "calc(var(--qb-base-size) * 0.75)"), ownCss.Properties());
+        Assert.Null(ownCss.ValueIfSet(md, TokenKind.Radius));
+        Assert.Equal("var(--qb-radius-radius-card)", ownCss.ValueIfSet(card, TokenKind.Radius));
+    }
+
     [Fact]
     public void A_colour_that_could_break_out_of_the_style_element_is_dropped()
     {

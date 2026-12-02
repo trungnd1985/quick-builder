@@ -23,6 +23,105 @@ namespace QuickBuilder.Media.Infrastructure.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("QuickBuilder.Media.Domain.FileDerivation", b =>
+                {
+                    b.Property<Guid>("FileId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("file_id");
+
+                    b.Property<int>("AreaHeight")
+                        .HasColumnType("integer")
+                        .HasColumnName("area_height");
+
+                    b.Property<int>("AreaWidth")
+                        .HasColumnType("integer")
+                        .HasColumnName("area_width");
+
+                    b.Property<int>("AreaX")
+                        .HasColumnType("integer")
+                        .HasColumnName("area_x");
+
+                    b.Property<int>("AreaY")
+                        .HasColumnType("integer")
+                        .HasColumnName("area_y");
+
+                    b.Property<Guid>("AttemptId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("attempt_id");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<bool>("Enlarged")
+                        .HasColumnType("boolean")
+                        .HasColumnName("enlarged");
+
+                    b.Property<string>("Format")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)")
+                        .HasColumnName("format");
+
+                    b.Property<Guid?>("PresetId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("preset_id");
+
+                    b.Property<string>("PresetKey")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("preset_key");
+
+                    b.Property<string>("PresetName")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("preset_name");
+
+                    b.Property<Guid>("SiteId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("site_id");
+
+                    b.Property<int>("SourceContentVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("source_content_version");
+
+                    b.Property<Guid?>("SourceFileId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("source_file_id");
+
+                    b.Property<int>("SourceHeight")
+                        .HasColumnType("integer")
+                        .HasColumnName("source_height");
+
+                    b.Property<int>("SourceWidth")
+                        .HasColumnType("integer")
+                        .HasColumnName("source_width");
+
+                    b.Property<int?>("TargetHeight")
+                        .HasColumnType("integer")
+                        .HasColumnName("target_height");
+
+                    b.Property<int?>("TargetWidth")
+                        .HasColumnType("integer")
+                        .HasColumnName("target_width");
+
+                    b.HasKey("FileId")
+                        .HasName("pk_file_derivations");
+
+                    b.HasIndex("SiteId", "AttemptId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_file_derivations_site_attempt");
+
+                    b.ToTable("file_derivations", "media", t =>
+                        {
+                            t.HasCheckConstraint("ck_file_derivations_area", "area_x >= 0 AND area_y >= 0 AND area_width > 0 AND area_height > 0");
+
+                            t.HasCheckConstraint("ck_file_derivations_format", "format IN ('original', 'jpeg', 'png', 'webp')");
+
+                            t.HasCheckConstraint("ck_file_derivations_target", "(target_width IS NULL) = (target_height IS NULL)");
+                        });
+                });
+
             modelBuilder.Entity("QuickBuilder.Media.Domain.FolderTree", b =>
                 {
                     b.Property<Guid>("SiteId")
@@ -44,6 +143,39 @@ namespace QuickBuilder.Media.Infrastructure.Migrations
                         .HasName("pk_folder_trees");
 
                     b.ToTable("folder_trees", "media");
+                });
+
+            modelBuilder.Entity("QuickBuilder.Media.Domain.ImagePresetListRow", b =>
+                {
+                    b.Property<Guid>("SiteId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("site_id");
+
+                    b.Property<string>("Entries")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("entries");
+
+                    b.Property<long>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("revision");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<Guid>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("SiteId")
+                        .HasName("pk_image_preset_lists");
+
+                    b.ToTable("image_preset_lists", "media", t =>
+                        {
+                            t.HasCheckConstraint("ck_image_preset_lists_revision", "revision >= 1");
+                        });
                 });
 
             modelBuilder.Entity("QuickBuilder.Media.Domain.MediaFile", b =>
@@ -474,6 +606,16 @@ namespace QuickBuilder.Media.Infrastructure.Migrations
                         .HasName("pk_processed_events");
 
                     b.ToTable("processed_events", "media");
+                });
+
+            modelBuilder.Entity("QuickBuilder.Media.Domain.FileDerivation", b =>
+                {
+                    b.HasOne("QuickBuilder.Media.Domain.MediaFile", null)
+                        .WithOne()
+                        .HasForeignKey("QuickBuilder.Media.Domain.FileDerivation", "FileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_file_derivations_file");
                 });
 
             modelBuilder.Entity("QuickBuilder.Media.Domain.MediaFile", b =>

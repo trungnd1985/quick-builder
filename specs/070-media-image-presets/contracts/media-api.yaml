@@ -1,0 +1,329 @@
+openapi: 3.1.0
+info:
+  title: QuickBuilder Media API — crop and resize, image presets
+  version: v1
+  description: |
+    HTTP contract changes for feature 070 (issue #70). Like 013's, this document lists
+    **only new and changed operations and schemas**. Everything in
+    specs/003-media-storage/contracts/media-api.yaml and
+    specs/013-media-library-variants/contracts/media-api.yaml still applies, including
+    their conventions:
+    - problem+json errors with `errorCode`;
+    - the 002 authorization behaviour (401, 403 `identity.*`, 404 `sites.not_found`, 428);
+    - the `X-QuickBuilder-Request: 1` header and a same-origin `Origin` on every
+      state-changing request;
+    - 423 `site.import_in_progress` while an import applies to the site (020).
+
+    All changes are additive. `MediaFile` gains `canCrop` and `derivation`. Replacing a
+    file's contents (013 `replaceMediaFile`) now also removes that file's own derivation
+    (research IP-12). Nothing else changes.
+
+    Research references (IP-xx) are to specs/070-media-image-presets/research.md.
+
+servers:
+  - url: /
+
+tags:
+  - name: Media (admin)
+
+paths:
+  /api/v1/media/sites/{siteId}/files/{fileId}/crops:
+    parameters:
+      - $ref: '#/components/parameters/SiteId'
+      - $ref: '#/components/parameters/FileId'
+    post:
+      tags: [Media (admin)]
+      operationId: cropMediaFile
+      summary: Create a new image from an area of this one, at a chosen size
+      description: |
+        Requires `media.files.upload`. `{fileId}` is the original, which is never changed
+        (FR-009).
+        - The result is a new file in the original's folder at the moment of saving, or the
+          top level when that folder is gone (`placedAtTopLevel`). It goes through the same
+          validation as an upload (IP-05).
+        - `attemptId` makes retries safe (IP-07). A request whose attempt already produced
+          a file answers **200** with that file and does no work. A new file answers
+          **201**.
+        - `target.preset` is a built-in key or a custom preset id from the site's list. It
+          is resolved at save time, and a hidden or unknown preset is
+          `media.preset_not_found`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CropRequest' }
+      responses:
+        '201':
+          headers:
+            Location: { schema: { type: string }, description: The new file's content address, including any base path. }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CropResult' }
+        '200':
+          description: The same attempt was already saved. This is that file, as it is now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CropResult' }
+        '400':
+          description: |
+            - `media.crop_unsupported`: a document, GIF or animated image; metadata not
+              recorded; the bytes are missing from storage; AVIF when the installation
+              cannot read AVIF.
+            - `media.invalid_crop`, with `field`: the area is outside the image, the ratio
+              does not match the target, a size is outside 16–8,000, or the result is over
+              the pixel limit.
+            - `media.preset_not_found`.
+            - `media.crop_failed`: the image could not be encoded in time. Nothing was
+              stored.
+            - The alternative-text rules of 013 (`media.alt_text_too_long`), and 003's
+              `media.file_name_required`.
+        '403': { description: '`identity.forbidden`.' }
+        '404': { description: '`media.not_found`: no such file, or it is in the trash or deleted.' }
+        '409': { description: '`media.conflict`: `expectedContentVersion` is not the current version. The dialog says the image changed.' }
+        '413': { description: '`media.too_large`: the encoded result is over `Media:MaxFileSizeBytes`.' }
+        '503':
+          description: |
+            - `media.busy` (with `Retry-After`): no image-processing slot came free in time
+              (IP-08). Retry with the same `attemptId`.
+            - `media.storage_unavailable`.
+        '507': { description: '`media.storage_full`. Nothing was added.' }
+
+  /api/v1/media/sites/{siteId}/image-presets:
+    parameters:
+      - $ref: '#/components/parameters/SiteId'
+    get:
+      tags: [Media (admin)]
+      operationId: getImagePresets
+      summary: The site's preset list, in display order, hidden built-ins included
+      description: Requires `media.files.view`. A site that never saved its list gets the built-in defaults with `revision` 0.
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImagePresetList' }
+    put:
+      tags: [Media (admin)]
+      operationId: saveImagePresets
+      summary: Replace the site's preset list
+      description: |
+        Requires `media.presets.manage` (Designer and Administrator). The body is the whole
+        list in its new order (data-model.md §2). It must contain every built-in exactly
+        once, as `{kind: builtin, key, hidden}`. A custom entry with `id: null` is new. A
+        custom entry that is left out is deleted. Existing files never change (FR-022).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SaveImagePresets' }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImagePresetList' }
+        '400':
+          description: |
+            `media.preset_invalid` (with `errors: [{index, field, code}]`),
+            `media.preset_name_taken` (with `index` and the clashing `withIndex`), and
+            `media.preset_limit` (more than 50 custom presets).
+        '403': { description: '`identity.forbidden`.' }
+        '409':
+          description: '`media.conflict`: the list changed since `expectedRevision`. The body carries `current`, the list as it is now.'
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    properties:
+                      current: { $ref: '#/components/schemas/ImagePresetList' }
+
+components:
+  parameters:
+    SiteId:
+      name: siteId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    FileId:
+      name: fileId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  schemas:
+    OutputFormat:
+      type: string
+      enum: [original, jpeg, png, webp]
+
+    CropArea:
+      description: Upright source pixels of the original's current version (IP-02).
+      type: object
+      required: [x, y, width, height]
+      properties:
+        x: { type: integer, minimum: 0 }
+        y: { type: integer, minimum: 0 }
+        width: { type: integer, minimum: 1 }
+        height: { type: integer, minimum: 1 }
+
+    CropTarget:
+      oneOf:
+        - type: object
+          required: [preset]
+          properties:
+            preset: { type: string, minLength: 1, maxLength: 36, description: A built-in key or a custom preset id. }
+          additionalProperties: false
+        - type: object
+          required: [width, height]
+          properties:
+            width: { type: integer, minimum: 16, maximum: 8000 }
+            height: { type: integer, minimum: 16, maximum: 8000 }
+          additionalProperties: false
+        - type: object
+          required: [free]
+          properties:
+            free: { const: true }
+          additionalProperties: false
+
+    CropRequest:
+      type: object
+      required: [attemptId, expectedContentVersion, area, target]
+      properties:
+        attemptId: { type: string, format: uuid }
+        expectedContentVersion: { type: integer, minimum: 1 }
+        area: { $ref: '#/components/schemas/CropArea' }
+        target: { $ref: '#/components/schemas/CropTarget' }
+        enlarge:
+          type: boolean
+          default: false
+          description: Enlarge an area smaller than the target to the exact size (FR-007). Ignored for free crop.
+        format:
+          $ref: '#/components/schemas/OutputFormat'
+          description: When absent, the preset's default format, else `original`.
+        fileName:
+          type: string
+          maxLength: 2048
+          description: Display name. It is cleaned like an upload's, and its extension is set from the format. When absent, the FR-011 suggestion.
+        altText:
+          type: [string, 'null']
+          maxLength: 2000
+          description: When absent, the original's alternative text. Cleaned and limited to 300 characters (013 FR-008).
+
+    CropResult:
+      allOf:
+        - $ref: '#/components/schemas/MediaFile'
+        - type: object
+          required: [enlarged, reducedFrom, placedAtTopLevel]
+          properties:
+            enlarged: { type: boolean }
+            reducedFrom:
+              description: The requested target, when the result is smaller because enlarging was not chosen (IP-03).
+              oneOf:
+                - type: 'null'
+                - type: object
+                  required: [width, height]
+                  properties:
+                    width: { type: integer }
+                    height: { type: integer }
+            placedAtTopLevel: { type: boolean }
+
+    Derivation:
+      type: object
+      required: [source, sourceContentVersion, sourceWidth, sourceHeight, preset, area, target, enlarged, format]
+      properties:
+        source:
+          description: The original, or null when it is deleted, trashed or not on this site any more. Its name is data, to be shown as text.
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [id, fileName]
+              properties:
+                id: { type: string, format: uuid }
+                fileName: { type: string }
+        sourceContentVersion: { type: integer }
+        sourceWidth: { type: integer }
+        sourceHeight: { type: integer }
+        preset:
+          oneOf:
+            - type: 'null'
+            - type: object
+              properties:
+                key: { type: [string, 'null'] }
+                id: { type: [string, 'null'], format: uuid }
+                name: { type: [string, 'null'] }
+        area: { $ref: '#/components/schemas/CropArea' }
+        target:
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [width, height]
+              properties:
+                width: { type: integer }
+                height: { type: integer }
+        enlarged: { type: boolean }
+        format: { $ref: '#/components/schemas/OutputFormat' }
+
+    MediaFile:
+      description: |
+        013's `MediaFile` with two new fields. The rest of the schema is unchanged, so it is
+        not repeated here.
+      type: object
+      required: [canCrop, derivation]
+      properties:
+        canCrop:
+          type: boolean
+          description: A courtesy, re-checked by the server. Upload capability, a JPEG, PNG, WebP or AVIF image, not animated, available, and metadata recorded.
+        derivation:
+          oneOf:
+            - type: 'null'
+            - $ref: '#/components/schemas/Derivation'
+
+    ImagePreset:
+      oneOf:
+        - type: object
+          title: Built-in
+          required: [kind, key, hidden, width, height, format]
+          properties:
+            kind: { const: builtin }
+            key: { type: string, enum: [banner, social, square, portrait, card, thumbnail] }
+            hidden: { type: boolean }
+            width: { type: integer, readOnly: true }
+            height: { type: integer, readOnly: true }
+            format: { $ref: '#/components/schemas/OutputFormat' }
+        - type: object
+          title: Custom
+          required: [kind, id, name, width, height, format]
+          properties:
+            kind: { const: custom }
+            id: { type: [string, 'null'], format: uuid, description: Null on save for a new preset. }
+            name: { type: string, minLength: 1, maxLength: 60, description: Data, to be shown as text. }
+            width: { type: integer, minimum: 16, maximum: 8000 }
+            height: { type: integer, minimum: 16, maximum: 8000 }
+            format: { $ref: '#/components/schemas/OutputFormat' }
+
+    ImagePresetList:
+      type: object
+      required: [revision, canManage, presets]
+      properties:
+        revision: { type: integer, minimum: 0 }
+        canManage: { type: boolean, description: A courtesy. Whether this user holds `media.presets.manage`. }
+        presets:
+          type: array
+          items: { $ref: '#/components/schemas/ImagePreset' }
+
+    SaveImagePresets:
+      type: object
+      required: [expectedRevision, presets]
+      properties:
+        expectedRevision: { type: integer, minimum: 0 }
+        presets:
+          type: array
+          maxItems: 56
+          items: { $ref: '#/components/schemas/ImagePreset' }
+
+    Problem:
+      type: object
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        errorCode: { type: string }

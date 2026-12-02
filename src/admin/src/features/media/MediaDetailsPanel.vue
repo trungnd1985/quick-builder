@@ -4,17 +4,28 @@ import { useI18n } from 'vue-i18n'
 import { variantUrl, type MediaFile } from '../../api/media'
 import AltTextEditor from './AltTextEditor.vue'
 
-// 013 US1 (details, alternative text), with slots US5 (usage) and US6 (replace) fill in.
+// 013 US1 (details, alternative text), with slots US5 (usage) and US6 (replace) fill in. 070 adds
+// Crop and resize, what a cropped file was made from, and Crop again from original. canCrop says
+// the member may upload (a courtesy: the server re-checks), so it gates both crop actions.
 // A complementary region beside the list; closing it returns focus to the row's Details
 // button (the caller keeps the trigger). Names and alternative text are data: text only.
 
 const props = defineProps<{ siteId: string; file: MediaFile; canEdit: boolean }>()
-const emit = defineEmits<{ close: []; changed: [file: MediaFile]; reload: [] }>()
+const emit = defineEmits<{
+  close: []
+  changed: [file: MediaFile]
+  reload: []
+  /** 070 FR-002: crop this image into a new file. */
+  crop: [trigger: HTMLElement]
+  /** 070 FR-013a: crop the original this file was made from again, with the same settings. */
+  cropAgain: [trigger: HTMLElement]
+}>()
 
 const { t, d, n } = useI18n()
 const heading = ref<HTMLElement | null>(null)
 
 const isImage = computed(() => props.file.contentType.startsWith('image/'))
+const derivation = computed(() => props.file.derivation ?? null)
 
 onMounted(async () => {
   await nextTick()
@@ -79,7 +90,40 @@ function size(bytes: number): string {
           — {{ file.replacedBy?.displayName || t('media.table.unknownUser') }}
         </dd>
       </template>
+      <template v-if="derivation">
+        <dt>{{ t('media.crop.madeFrom') }}</dt>
+        <dd>
+          <RouterLink
+            v-if="derivation.source"
+            :to="{ name: 'site-media', params: { siteId }, query: { file: derivation.source.id } }"
+          >
+            {{ derivation.source.fileName }}
+          </RouterLink>
+          <template v-else>
+            {{ t('media.crop.madeFromUnknown') }}
+          </template>
+        </dd>
+      </template>
     </dl>
+
+    <p
+      v-if="canEdit && file.canCrop"
+      class="media-details__crop"
+    >
+      <button
+        type="button"
+        @click="emit('crop', $event.currentTarget as HTMLElement)"
+      >
+        {{ t('media.crop.action') }}
+      </button>
+      <button
+        v-if="derivation?.source"
+        type="button"
+        @click="emit('cropAgain', $event.currentTarget as HTMLElement)"
+      >
+        {{ t('media.crop.cropAgain') }}
+      </button>
+    </p>
 
     <AltTextEditor
       v-if="isImage"

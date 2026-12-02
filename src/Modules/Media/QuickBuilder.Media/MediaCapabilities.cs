@@ -37,6 +37,12 @@ internal static class MediaCapabilities
     /// <summary>Delete trashed files permanently, freeing their storage. Administrators only (021 FR-021, research TR-14).</summary>
     public const string TrashPurge = "media.trash.purge";
 
+    /// <summary>
+    /// Change a site's image presets: add, rename, resize, reorder and delete its own, and hide
+    /// built-in ones. Designer (and Administrator); Editors only use them (070 clarification, IP-14).
+    /// </summary>
+    public const string PresetsManage = "media.presets.manage";
+
     public static IEnumerable<CapabilityDefinition> All =>
     [
         new(View, CapabilityScope.Site, [SystemRole.Designer, SystemRole.Editor]),
@@ -45,5 +51,6 @@ internal static class MediaCapabilities
         new(DeleteOwn, CapabilityScope.Site, [SystemRole.Designer, SystemRole.Editor]),
         new(StorageCheck, CapabilityScope.Installation, []),
         new(TrashPurge, CapabilityScope.Site, []),
+        new(PresetsManage, CapabilityScope.Site, [SystemRole.Designer]),
     ];
 }

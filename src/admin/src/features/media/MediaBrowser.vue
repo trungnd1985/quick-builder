@@ -272,7 +272,7 @@ function update(file: MediaFile): void {
   files.value = files.value.map((f) => (f.id === file.id ? file : f))
 }
 
-defineExpose({ reload: loadFirstPage, update })
+defineExpose({ reload: loadFirstPage, update, add: onUploaded })
 </script>
 
 <template>
@@ -357,7 +357,10 @@ defineExpose({ reload: loadFirstPage, update })
         :site-id="siteId"
         :folder-id="folderId"
         :accept="mode === 'picker' ? 'image' : undefined"
-        @uploaded="(file: MediaFile) => { onUploaded(file); if (mode === 'picker') emit('choose', file) }"
+        :mode="mode"
+        @uploaded="onUploaded"
+        @choose="(file: MediaFile) => emit('choose', file)"
+        @open="(file: MediaFile) => emit('details', file, $el as HTMLElement)"
       />
 
       <p

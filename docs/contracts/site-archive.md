@@ -95,6 +95,34 @@ which record what happened on the installation that wrote them.
 are not carried. A file listed in `parts/media/files.jsonl` with `"bytes": "missing"` has no
 media entry.
 
+Feature 070 (image presets) adds two things to the `media` part. Both are additive within
+part version 1, and the archive `format` is unchanged
+([070 contracts/site-archive-media.md](../../specs/070-media-image-presets/contracts/site-archive-media.md)).
+
+- **`parts/media/image-presets.jsonl`** is optional. It is written only when the site has
+  saved its preset list, and holds exactly one line, `{"entries": [...]}`. Each entry is
+  `{"kind":"builtin","key":"banner","hidden":true}` or
+  `{"kind":"custom","id":"…","name":"…","width":1600,"height":900,"format":"original"}`.
+  - When the entry is absent, the imported site uses the built-in presets. Every archive
+    written before 070 is like this.
+  - On import, a list that would be refused as a save refuses the archive at the check, with
+    `transfer.document_invalid`.
+  - A new site and a restore take the archive's list. A merge keeps the target site's list
+    and adds the archive's only when the target has none.
+- **An optional `derivation` on each row of `parts/media/files.jsonl`**, for a file made by
+  cropping another:
+
+  ```json
+  "derivation": { "sourceFileId": "…", "sourceContentVersion": 2, "sourceWidth": 4000, "sourceHeight": 3000,
+    "presetKey": "banner", "presetId": null, "presetName": null,
+    "area": { "x": 0, "y": 900, "width": 4000, "height": 1250 }, "target": { "width": 1920, "height": 600 },
+    "enlarged": false, "format": "original", "createdAtUtc": "2026-11-29T10:00:00Z" }
+  ```
+
+  - On import, `sourceFileId` is mapped like any file id, or is left pointing nowhere when
+    the archive does not hold that file. The admin then shows no source.
+  - A release from before 070 ignores the property and imports the file as an ordinary file.
+
 ## 6. Versions and compatibility
 
 | Archive | Result |

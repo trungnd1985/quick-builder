@@ -30,6 +30,8 @@ None.
 - Added [`Trash:RetentionDays`](reference/configuration.md#trash-retentiondays) (#21)
 - Added [`Preview:LinksValidFrom`](reference/configuration.md#preview-linksvalidfrom) (#22)
 - Deprecated [`Admin:PathPrefix`](reference/configuration.md#admin-pathprefix) (#50)
+- Changed [`Media:Variants:MaxConcurrent`](reference/configuration.md#media-variants-maxconcurrent) (#70)
+- Changed [`Media:Variants:Timeout`](reference/configuration.md#media-variants-timeout) (#70)
 
 ### Background work after upgrading
 

@@ -61,6 +61,82 @@ export interface MediaFile {
   usage: MediaUsageSummary
   /** Whether this user may replace its contents. A courtesy: the server re-checks. */
   canReplace: boolean
+  /**
+   * Whether this user may crop it into a new file: a still JPEG, PNG, WebP or AVIF image with
+   * known dimensions whose bytes are there (070 research IP-14). A courtesy: the server re-checks.
+   */
+  canCrop?: boolean
+  /** What it was cropped from, and how; null when it is not a crop (070 FR-013). */
+  derivation?: Derivation | null
+}
+
+/** The format a crop is saved in (070 FR-006a). */
+export type OutputFormat = 'original' | 'jpeg' | 'png' | 'webp'
+
+/** A rectangle in an image's upright pixels (070 research IP-02). */
+export interface CropArea {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface Size {
+  width: number
+  height: number
+}
+
+/** A preset by built-in key or custom id, a size, or a free crop. */
+export type CropTarget = { preset: string } | Size | { free: true }
+
+export interface CropRequest {
+  /** Made when the dialog opens; the same for every retry of one save (IP-07). */
+  attemptId: string
+  expectedContentVersion: number
+  area: CropArea
+  target: CropTarget
+  enlarge?: boolean
+  format?: OutputFormat
+  fileName?: string
+  altText?: string | null
+}
+
+/** The new file, and how it came out (contracts/media-api.yaml `CropResult`). */
+export interface CropResult extends MediaFile {
+  enlarged: boolean
+  /** The requested size, when the result is smaller because enlarging was not chosen. */
+  reducedFrom: Size | null
+  /** The original's folder was gone at save time, so the file went to the top level. */
+  placedAtTopLevel: boolean
+}
+
+export interface Derivation {
+  /** The original, or null when it is deleted or in the trash. Its name is data: text only. */
+  source: { id: string; fileName: string } | null
+  sourceContentVersion: number
+  sourceWidth: number
+  sourceHeight: number
+  preset: { key: string | null; id: string | null; name: string | null } | null
+  area: CropArea
+  /** Null for a free crop. */
+  target: Size | null
+  enlarged: boolean
+  format: OutputFormat
+}
+
+export type BuiltInPresetKey = 'banner' | 'social' | 'square' | 'portrait' | 'card' | 'thumbnail'
+
+/** One entry of a site's preset list (contracts/media-api.yaml `ImagePreset`). */
+export type ImagePreset =
+  | { kind: 'builtin'; key: BuiltInPresetKey; hidden: boolean; width: number; height: number; format: OutputFormat }
+  | { kind: 'custom'; id: string | null; name: string; width: number; height: number; format: OutputFormat; hidden?: false }
+
+export interface ImagePresetList {
+  /** 0 while the site has never saved its list. */
+  revision: number
+  /** Whether this user may change the list. A courtesy: the server re-checks. */
+  canManage: boolean
+  presets: ImagePreset[]
 }
 
 export interface MediaFilePage {
@@ -161,6 +237,7 @@ export function kindOf(file: Pick<MediaFile, 'contentType'>): MediaKind {
 
 const files = (siteId: string) => `/media/sites/${encodeURIComponent(siteId)}/files`
 const file = (siteId: string, fileId: string) => `${files(siteId)}/${encodeURIComponent(fileId)}`
+const presets = (siteId: string) => `/media/sites/${encodeURIComponent(siteId)}/image-presets`
 const folders = (siteId: string) => `/media/sites/${encodeURIComponent(siteId)}/folders`
 
 function queryString(query: MediaListQuery): string {
@@ -258,6 +335,20 @@ export const mediaApi = {
     return sendFile('PUT', url, body, onProgress)
   },
 
+  /** Makes a new image from an area of this one, at a chosen size (070 FR-001). The original is never changed. */
+  crop: (siteId: string, fileId: string, body: CropRequest): Promise<CropResult> =>
+    request<CropResult>(`${file(siteId, fileId)}/crops`, { method: 'POST', body: JSON.stringify(body) }),
+
+  /** The site's image presets, hidden built-ins included (070 FR-023). */
+  getPresets: (siteId: string): Promise<ImagePresetList> => request<ImagePresetList>(presets(siteId)),
+
+  /** Replaces the site's preset list; a stale revision is `media.conflict` with `current` (FR-022). */
+  savePresets: (siteId: string, expectedRevision: number, list: ImagePreset[]): Promise<ImagePresetList> =>
+    request<ImagePresetList>(presets(siteId), {
+      method: 'PUT',
+      body: JSON.stringify({ expectedRevision, presets: list.map(toSaved) }),
+    }),
+
   folders: {
     list: (siteId: string): Promise<MediaFolderTree> => request<MediaFolderTree>(folders(siteId)),
 
@@ -276,6 +367,13 @@ export const mediaApi = {
     get: (): Promise<StorageStatus> => request<StorageStatus>('/media/storage-check'),
     start: (): Promise<StorageCheck> => request<StorageCheck>('/media/storage-check', { method: 'POST' }),
   },
+}
+
+/** A preset as a save sends it: built-ins carry only their key and whether they are hidden. */
+function toSaved(preset: ImagePreset): Record<string, unknown> {
+  return preset.kind === 'builtin'
+    ? { kind: 'builtin', key: preset.key, hidden: preset.hidden }
+    : { kind: 'custom', id: preset.id, name: preset.name, width: preset.width, height: preset.height, format: preset.format }
 }
 
 /**

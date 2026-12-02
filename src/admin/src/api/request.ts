@@ -34,6 +34,15 @@ export interface ProblemDetails {
     historyOnlyPlaces: number
     inLiveUse: boolean
   }
+  /** A `media.invalid_crop` refusal's field: `area` or `target` (070 contracts/media-api.yaml). */
+  field?: string
+  /** A `media.preset_name_taken` refusal: the later entry and the one it clashes with. */
+  index?: number
+  withIndex?: number
+  /** A `media.preset_invalid` refusal's problems, by entry. */
+  problems?: { index: number; field: string; code: string }[]
+  /** A `media.conflict` refusal of a preset save: the list as it is now. */
+  current?: unknown
 }
 
 /** An error carrying the server's problem details, so screens can show the real reason. */

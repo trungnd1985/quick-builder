@@ -52,6 +52,8 @@ export function createAppRouter(history: RouterHistory = createWebHistory(ADMIN_
       { path: '/sites/import', name: 'site-import', component: () => import('../features/transfer/ImportSiteView.vue') },
       { path: '/sites/:siteId', name: 'site', component: SiteDetailView },
       { path: '/sites/:siteId/media', name: 'site-media', component: MediaLibraryView },
+      // 070 US4: the site's image presets.
+      { path: '/sites/:siteId/media/presets', name: 'site-media-presets', component: () => import('../features/media/ImagePresetsView.vue') },
       { path: '/sites/:siteId/pages', name: 'site-pages', component: PageTreeView },
       { path: '/sites/:siteId/components', name: 'site-components', component: ComponentsView },
       // 014: collections and the schema builder.

@@ -76,11 +76,11 @@ internal sealed class VariantOptions
     public int[] Widths { get; set; } = [];
 
     /// <summary>How many variants one instance produces at the same time (FR-029).</summary>
-    [Setting("How many resized copies one instance makes at the same time. Requests beyond it wait.", DefaultText = "half the processor count, at least 1", Allowed = "1 â 64")]
+    [Setting("How many images one instance resizes or crops at the same time: resized copies and crops share this limit. Requests beyond it wait; a crop that waits past the timeout is refused as busy and can be retried.", DefaultText = "half the processor count, at least 1", Allowed = "1 â 64")]
     public int MaxConcurrent { get; set; } = Math.Max(1, Environment.ProcessorCount / 2);
 
     /// <summary>How long producing one variant may take, waiting included, before the original is used (FR-029).</summary>
-    [Setting("How long making one resized copy may take, waiting included. Past it, the original is sent and the file stops offering resized copies until it is replaced.", Allowed = "`00:00:01` â `00:01:00`")]
+    [Setting("How long making one resized copy or one crop may take, waiting included. Past it, a resized copy is replaced by the original and the file stops offering resized copies until it is replaced; a crop is refused and nothing is saved.", Allowed = "`00:00:01` â `00:01:00`")]
     public TimeSpan Timeout { get; set; } = TimeSpan.FromSeconds(10);
 
     /// <summary>The thumbnail width: the smallest configured width (013 clarification).</summary>

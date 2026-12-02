@@ -2,12 +2,13 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
-import { mediaApi, type MediaFile } from '../../api/media'
+import { mediaApi, type CropResult, type Derivation, type MediaFile } from '../../api/media'
 import { useSitesStore } from '../../app/sitesStore'
 import MediaBrowser from './MediaBrowser.vue'
 import MediaDetailsPanel from './MediaDetailsPanel.vue'
 import ReplaceDialog from './ReplaceDialog.vue'
 import UsageList from './UsageList.vue'
+import CropDialog from './crop/CropDialog.vue'
 
 // 003 and 013: one site's media library — folders, search, upload, browse, copy and delete
 // (MediaBrowser), and a file's details with its alternative text (MediaDetailsPanel).
@@ -26,6 +27,11 @@ const details = ref<MediaFile | null>(null)
 const detailsTrigger = ref<HTMLElement | null>(null)
 const replacing = ref(false)
 const replaceButton = ref<HTMLButtonElement | null>(null)
+
+// 070: the crop dialog, over the file in the details panel or over the original a crop was made from.
+const cropping = ref<{ file: MediaFile; again: Derivation | null } | null>(null)
+const cropTrigger = ref<HTMLElement | null>(null)
+const cropError = ref('')
 
 onMounted(async () => {
   if (sites.sites.length === 0) {
@@ -78,6 +84,45 @@ async function reloadDetails(): Promise<void> {
   onChanged(fresh)
 }
 
+function openCrop(trigger: HTMLElement): void {
+  if (!details.value) return
+  cropError.value = ''
+  cropTrigger.value = trigger
+  cropping.value = { file: details.value, again: null }
+}
+
+/** FR-013a: the original as it is now, with the recorded settings. */
+async function openCropAgain(trigger: HTMLElement): Promise<void> {
+  const recipe = details.value?.derivation
+  if (!recipe?.source) return
+  cropError.value = ''
+  cropTrigger.value = trigger
+  try {
+    const original = await mediaApi.get(siteId.value, recipe.source.id)
+    cropping.value = { file: original, again: recipe }
+  } catch {
+    cropError.value = t('media.crop.notFound')
+  }
+}
+
+async function closeCrop(): Promise<void> {
+  cropping.value = null
+  await nextTick()
+  cropTrigger.value?.focus()
+}
+
+/** The new file joins the list at once (US2 scenario 2), wherever it was saved. */
+function onCropped(result: CropResult): void {
+  browser.value?.add(result)
+}
+
+async function openCropped(result: CropResult): Promise<void> {
+  cropping.value = null
+  details.value = result
+  detailsTrigger.value = heading.value
+  await nextTick()
+}
+
 async function onDeleted(file: MediaFile): Promise<void> {
   if (details.value?.id === file.id) {
     details.value = null
@@ -104,9 +149,14 @@ async function onDeleted(file: MediaFile): Promise<void> {
           {{ t('media.subtitle') }}
         </p>
       </div>
-      <RouterLink :to="{ name: 'sites' }">
-        {{ t('media.back') }}
-      </RouterLink>
+      <div class="page-links">
+        <RouterLink :to="{ name: 'site-media-presets', params: { siteId } }">
+          {{ t('media.presets.link') }}
+        </RouterLink>
+        <RouterLink :to="{ name: 'sites' }">
+          {{ t('media.back') }}
+        </RouterLink>
+      </div>
     </header>
 
     <p
@@ -135,6 +185,8 @@ async function onDeleted(file: MediaFile): Promise<void> {
         @close="closeDetails"
         @changed="onChanged"
         @reload="reloadDetails"
+        @crop="openCrop"
+        @crop-again="openCropAgain"
       >
         <template #usage="{ file }">
           <UsageList
@@ -165,5 +217,24 @@ async function onDeleted(file: MediaFile): Promise<void> {
         </template>
       </MediaDetailsPanel>
     </div>
+
+    <p
+      v-if="cropError"
+      class="error"
+      role="alert"
+    >
+      {{ cropError }}
+    </p>
+
+    <CropDialog
+      v-if="cropping"
+      :key="cropping.file.id"
+      :site-id="siteId"
+      :file="cropping.file"
+      :again="cropping.again"
+      @saved="onCropped"
+      @open="openCropped"
+      @cancel="closeCrop"
+    />
   </section>
 </template>
